@@ -262,6 +262,9 @@ typedef struct {
     uint16_t src_port;          /* Source port (for UDP packets) */
     uint8_t src_pubkey[32];     /* Source peer key (for DERP packets) */
     bool via_derp;              /* true if received via DERP, false if direct UDP */
+#ifdef WG_PERF_PROBES
+    int64_t enq_us;             /* enqueue timestamp for queue-wait probe */
+#endif
 } ml_rx_packet_t;
 
 /* Coordination command */

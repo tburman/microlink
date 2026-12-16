@@ -32,6 +32,7 @@
 
 #include "wireguardif.h"
 #include "esp_timer.h"
+#include "wg_perf.h"
 
 #include <string.h>
 #include <stdlib.h>
@@ -511,6 +512,9 @@ static err_t wireguardif_output_to_peer(struct netif *netif, struct pbuf *q, con
 			// the ESP32 build): built and encrypted in place, no linearise + re-copy afterwards.
 			u16_t out_len = (u16_t)(header_len + padded_len + WIREGUARD_AUTHTAG_LEN);
 			struct wireguard_device *tx_dev = (struct wireguard_device *)netif->state;
+			WG_PERF_T0(tx_oh);
+			WG_PERF_ADD(WG_PERF_PROBE_OVERHEAD, tx_oh);
+			WG_PERF_T0(tx_alloc);
 			if (tx_dev->tx_pbuf_alloc_fn && tx_dev->udp_pbuf_output_fn) {
 				pbuf = tx_dev->tx_pbuf_alloc_fn(out_len, tx_dev->tx_pbuf_ctx);
 			} else {
@@ -520,12 +524,14 @@ static err_t wireguardif_output_to_peer(struct netif *netif, struct pbuf *q, con
 				// Note: allocating pbuf from RAM above guarantees that the pbuf is in one section and not chained
 				// - i.e payload points to the contiguous memory region
 				memset(pbuf->payload, 0, pbuf->tot_len);
+				WG_PERF_ADD(WG_PERF_UP_TX_ALLOC_MEMSET, tx_alloc);
 
 				hdr = (struct message_transport_data *)pbuf->payload;
 
 				hdr->type = MESSAGE_TRANSPORT_DATA;
 				hdr->receiver = keypair->remote_index;
 				// Alignment required... pbuf_alloc has probably aligned data, but want to be sure
+				WG_PERF_T0(tx_lock_copy);
 				if (!s_wg_tx_lock) s_wg_tx_lock = xSemaphoreCreateMutexStatic(&s_wg_tx_lock_buf);
 				xSemaphoreTake(s_wg_tx_lock, portMAX_DELAY);
 				U64TO8_LITTLE(hdr->counter, keypair->sending_counter);
@@ -540,15 +546,20 @@ static err_t wireguardif_output_to_peer(struct netif *netif, struct pbuf *q, con
 					// Copy pbuf to memory - handles case where pbuf is chained
 					pbuf_copy_partial(q, dst, unpadded_len, 0);
 				}
+				WG_PERF_ADD(WG_PERF_UP_TX_LOCK_COPY, tx_lock_copy);
 
 				// Then encrypt
+				WG_PERF_T0(tx_enc);
 				wireguard_encrypt_packet(dst, dst, padded_len, keypair);
+				WG_PERF_ADD(WG_PERF_UP_TX_ENCRYPT, tx_enc);
 				xSemaphoreGive(s_wg_tx_lock);
 
 				WG_DEBUG("[WG_TX] Sending encrypted DATA packet: %u bytes, remote_idx=%lu\n",
 				       (unsigned)pbuf->tot_len, (unsigned long)hdr->receiver);
 			
+				WG_PERF_T0(tx_peer);
 				result = wireguardif_peer_output(netif, pbuf, peer);
+				WG_PERF_ADD(WG_PERF_UP_TX_PEER_OUTPUT, tx_peer);
 				WG_DEBUG("[WG_TX] peer_output result=%d\n", result);
 			
 
@@ -559,7 +570,9 @@ static err_t wireguardif_output_to_peer(struct netif *netif, struct pbuf *q, con
 					if (q && peer->last_data_tx == 0) peer->last_data_tx = now;   /* keepalives (q == NULL) never arm it */
 				}
 
+				WG_PERF_T0(tx_free);
 				pbuf_free(pbuf);
+				WG_PERF_ADD(WG_PERF_UP_TX_FREE, tx_free);
 				__atomic_fetch_add(&s_wg_tx_prof_us, (uint64_t)(esp_timer_get_time() - prof_t0), __ATOMIC_RELAXED);
 				__atomic_fetch_add(&s_wg_tx_prof_pkts, 1, __ATOMIC_RELAXED);
 
@@ -743,11 +756,15 @@ static void wireguardif_process_data_message(struct wireguard_device *device, st
 			src_len = data_len;
 
 			// We don't know the unpadded size until we have decrypted the packet and validated/inspected the IP header
+			WG_PERF_T0(dn_alloc);
 			pbuf = pbuf_alloc(PBUF_TRANSPORT, src_len - WIREGUARD_AUTHTAG_LEN, PBUF_RAM);
 			if (pbuf) {
 				// Decrypt the packet
 				memset(pbuf->payload, 0, pbuf->tot_len);
+				WG_PERF_ADD(WG_PERF_DN_ALLOC_MEMSET, dn_alloc);
+				WG_PERF_T0(dn_dec);
 				bool decrypt_ok = wireguard_decrypt_packet(pbuf->payload, src, src_len, nonce, keypair);
+				WG_PERF_ADD(WG_PERF_DN_DECRYPT, dn_dec);
 				WG_DEBUG("[WG_DECRYPT] result=%d, src_len=%u, nonce=%llu\n",
 				       decrypt_ok, (unsigned)src_len, (unsigned long long)nonce);
 				if (decrypt_ok) {
@@ -837,7 +854,10 @@ static void wireguardif_process_data_message(struct wireguard_device *device, st
 									// re-surfaces we'll guard ip_data.current_ip4_header
 									// inside icmp_input, not at this layer.
 									WG_DEBUG("[WG_RX_IP] Direct input %u bytes\n", (unsigned)pbuf->tot_len);
-									if (device->netif->input(pbuf, device->netif) == ERR_OK) {
+									WG_PERF_T0(dn_input);
+									err_t perf_in = device->netif->input(pbuf, device->netif);
+									WG_PERF_ADD(WG_PERF_DN_NETIF_INPUT, dn_input);
+									if (perf_in == ERR_OK) {
 										pbuf = NULL;
 									} else {
 										WG_DEBUG("[WG_RX_IP] DROPPED: input failed\n");

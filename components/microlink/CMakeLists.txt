@@ -33,6 +33,7 @@ set(REQUIRES
     esp_driver_tsens
     esp_http_server
     esp-tls
+    wireguard_lwip
 )
 
 idf_component_register(
@@ -41,9 +42,11 @@ idf_component_register(
         "include"
         "src"
     REQUIRES ${REQUIRES}
-    PRIV_REQUIRES
-        wireguard_lwip
 )
+
+if(WG_PERF_PROBES)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE WG_PERF_PROBES=1)
+endif()
 
 # Add esp-tls include path so we can #include "esp_tls.h" directly.
 # PlatformIO does not propagate REQUIRES include dirs the way native IDF cmake does.

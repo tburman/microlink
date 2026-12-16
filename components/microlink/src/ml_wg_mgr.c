@@ -419,6 +419,10 @@ esp_err_t ml_wg_set_tx_copyfree(microlink_t *ml, bool on);
 static struct pbuf *wg_tx_pbuf_alloc_cb(u16_t len, void *ctx);
 static err_t wg_udp_pbuf_output_cb(uint32_t dest_ip, uint16_t dest_port, struct pbuf *p, void *ctx);
 void microlink_get_wg_tx_profile(uint32_t *pkts, uint64_t *us, bool reset) { wireguardif_tx_profile(pkts, us, reset); }
+int microlink_get_wg_perf_profile(wg_perf_slot_t *out, int max_slots, bool reset) {
+    if (reset) wg_perf_reset();
+    return wg_perf_read(out, max_slots);
+}
 
 esp_err_t ml_wg_set_tx_copyfree(microlink_t *ml, bool on) {
     if (!ml || !ml->wg_netif) return ESP_ERR_INVALID_STATE;
@@ -1756,6 +1760,12 @@ static void process_disco_packet(microlink_t *ml, const ml_rx_packet_t *pkt) {
  * ========================================================================== */
 
 static void process_wg_packet(microlink_t *ml, const ml_rx_packet_t *pkt) {
+#ifdef WG_PERF_PROBES
+    if (pkt->enq_us) {
+        WG_PERF_T0(t_wait);
+        WG_PERF_ADD_DUR(WG_PERF_DN_QUEUE_WAIT, (uint64_t)(t_wait - pkt->enq_us));
+    }
+#endif
     ESP_LOGD(TAG, "WG RX: %d bytes, via_derp=%d, type=%d, from=%02x%02x%02x%02x",
              (int)pkt->len, pkt->via_derp,
              pkt->len >= 4 ? pkt->data[0] : -1,
@@ -1777,6 +1787,7 @@ static void process_wg_packet(microlink_t *ml, const ml_rx_packet_t *pkt) {
      * calls ip_input → tcpip_input which posts to the TCPIP thread.
      * With PBUF_REF the backing data would be freed before the TCPIP
      * thread processes the packet. */
+    WG_PERF_T0(t_alloc_take);
     struct pbuf *p = pbuf_alloc(PBUF_RAW, pkt->len, PBUF_RAM);
     if (!p) {
         free(pkt->data);
@@ -1784,6 +1795,7 @@ static void process_wg_packet(microlink_t *ml, const ml_rx_packet_t *pkt) {
     }
     pbuf_take(p, pkt->data, pkt->len);
     free(pkt->data);  /* Original data no longer needed — pbuf has its own copy */
+    WG_PERF_ADD(WG_PERF_DN_ALLOC_TAKE, t_alloc_take);
 
     /* Build source address */
     ip_addr_t addr;
@@ -1795,7 +1807,9 @@ static void process_wg_packet(microlink_t *ml, const ml_rx_packet_t *pkt) {
     }
 
     /* Call WG RX handler — pbuf is PBUF_RAM so data survives async delivery */
+    WG_PERF_T0(t_network_rx);
     wireguardif_network_rx(device, NULL, p, &addr, pkt->src_port);
+    WG_PERF_ADD(WG_PERF_DN_NETWORK_RX, t_network_rx);
 }
 
 /* ============================================================================

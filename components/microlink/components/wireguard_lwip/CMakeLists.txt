@@ -2,6 +2,7 @@ idf_component_register(
     SRCS
         "src/wireguard.c"
         "src/wireguardif.c"
+        "src/wg_perf.c"
         "src/crypto.c"
         "src/wireguard-platform-esp32.c"
         "src/crypto/refc/blake2s.c"
@@ -21,6 +22,10 @@ idf_component_register(
 target_compile_definitions(${COMPONENT_LIB} PRIVATE
     WIREGUARD_CRYPTO_REFC=1
 )
+
+if(WG_PERF_PROBES)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE WG_PERF_PROBES=1)
+endif()
 
 # Disable stringop-overread warning for x25519.c (false positive in GCC array bounds check)
 set_source_files_properties(

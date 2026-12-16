@@ -15,6 +15,7 @@
 #include "esp_err.h"
 #include <stdint.h>
 #include <stdbool.h>
+#include "wg_perf.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -346,6 +347,10 @@ int microlink_get_derp_rtts(const microlink_t *ml, microlink_derp_rtt_t *out, in
 esp_err_t microlink_set_wg_tx_copyfree(microlink_t *ml, bool on);
 bool microlink_get_wg_tx_copyfree(const microlink_t *ml);
 void microlink_get_wg_tx_profile(uint32_t *pkts, uint64_t *us, bool reset);
+
+/* WireGuard data-path timing probes (compiled out unless WG_PERF_PROBES is
+ * defined at build time). Resets first if `reset`; returns slots written. */
+int microlink_get_wg_perf_profile(wg_perf_slot_t *out, int max_slots, bool reset);
 
 /* Returns the human-readable city name for a DERP region (from the
  * MapResponse DERPMap.RegionName field). Returns NULL if region_id is

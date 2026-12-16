@@ -84,6 +84,9 @@ static pkt_type_t route_udp_packet(microlink_t *ml, uint8_t *data, size_t len,
         }
         break;
     case PKT_WIREGUARD:
+#ifdef WG_PERF_PROBES
+        pkt.enq_us = esp_timer_get_time();
+#endif
         if (xQueueSend(ml->wg_rx_queue, &pkt, 0) != pdTRUE) {
             static uint32_t wg_rx_drops = 0;
             if ((++wg_rx_drops & 0x1F) == 1)
@@ -158,6 +161,7 @@ void ml_net_io_task(void *arg) {
             for (int i = 0; i < ML_WG_RX_BURST; i++) {
                 struct sockaddr_in src_addr;
                 socklen_t addr_len = sizeof(src_addr);
+                WG_PERF_T0(t_netio);
                 int n = ml_recvfrom(ml->disco_sock4, udp_buf, sizeof(udp_buf),
                                  last == PKT_WIREGUARD ? 0 : MSG_DONTWAIT,
                                  (struct sockaddr *)&src_addr, &addr_len);
@@ -175,6 +179,7 @@ void ml_net_io_task(void *arg) {
                     uint32_t src_ip = ntohl(src_addr.sin_addr.s_addr);
                     uint16_t src_port = ntohs(src_addr.sin_port);
                     last = route_udp_packet(ml, pkt_data, n, src_ip, src_port);
+                    WG_PERF_ADD(WG_PERF_DN_NETIO, t_netio);
                 }
             }
         }
