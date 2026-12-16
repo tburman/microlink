@@ -13,6 +13,8 @@
  * side by side so that they share each rotation's SSAI.
  */
 
+/* Built for every target; empty on RISC-V and on cores without the options. */
+#ifdef __XTENSA__
 #include <xtensa/config/core-isa.h>
 
 #if XCHAL_HAVE_WINDOWED && XCHAL_HAVE_LOOPS
@@ -191,4 +193,5 @@ chacha20_xor_block_xtensa:
 	retw
 	.size	chacha20_xor_block_xtensa, . - chacha20_xor_block_xtensa
 
+#endif
 #endif
