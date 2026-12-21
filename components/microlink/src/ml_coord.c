@@ -1790,6 +1790,10 @@ static void parse_peers_from_map_response(microlink_t *ml, cJSON *root) {
      * "PeersChanged" is incremental — present entries only, no omission
      * semantics — so it must not trigger the sweep below. */
     bool authoritative = false;
+    /* Cleared when an entry of this map is lost on its way to wg_mgr (no
+     * memory, or the queue stayed full): the peer table then lacks part of
+     * the map, so its marker below is not sent. */
+    bool intact = true;
     cJSON *peers = cJSON_GetObjectItem(root, "Peers");
     if (peers) authoritative = true;
     if (!peers) {
@@ -1815,7 +1819,7 @@ static void parse_peers_from_map_response(microlink_t *ml, cJSON *root) {
     cJSON_ArrayForEach(peer, peers) {
         /* Allocate peer update (freed by wg_mgr after processing) */
         ml_peer_update_t *update = ml_psram_calloc(1, sizeof(ml_peer_update_t));
-        if (!update) continue;
+        if (!update) { intact = false; continue; }
 
         update->action = ML_PEER_ADD;
 
@@ -1960,6 +1964,7 @@ static void parse_peers_from_map_response(microlink_t *ml, cJSON *root) {
         if (xQueueSend(ml->peer_update_queue, &update, pdMS_TO_TICKS(100)) != pdTRUE) {
             ESP_LOGW(TAG, "Peer update queue full, dropping %s", update->hostname);
             free(update);
+            intact = false;
         }
     }
 
@@ -1991,13 +1996,14 @@ static void parse_peers_from_map_response(microlink_t *ml, cJSON *root) {
             if (present) continue;
 
             ml_peer_update_t *rm = ml_psram_calloc(1, sizeof(ml_peer_update_t));
-            if (!rm) continue;
+            if (!rm) { intact = false; continue; }
             rm->action = ML_PEER_REMOVE;
             memcpy(rm->public_key, ml->peers[i].public_key, 32);
             ESP_LOGI(TAG, "Peer sweep: %s not in authoritative netmap — removing",
                      ml->peers[i].hostname);
             if (xQueueSend(ml->peer_update_queue, &rm, pdMS_TO_TICKS(100)) != pdTRUE) {
                 free(rm);
+                intact = false;
             } else {
                 swept++;
             }
@@ -2023,7 +2029,7 @@ check_removed:
             if (!cJSON_IsNumber(key_item) && !key_item->valuestring) continue;
 
             ml_peer_update_t *update = ml_psram_calloc(1, sizeof(ml_peer_update_t));
-            if (!update) continue;
+            if (!update) { intact = false; continue; }
 
             update->action = ML_PEER_REMOVE;
 
@@ -2046,6 +2052,7 @@ check_removed:
 
             if (xQueueSend(ml->peer_update_queue, &update, pdMS_TO_TICKS(100)) != pdTRUE) {
                 free(update);
+                intact = false;
             }
         }
     }
@@ -2063,7 +2070,7 @@ check_removed:
             if (!cJSON_IsObject(patch)) continue;
 
             ml_peer_update_t *update = ml_psram_calloc(1, sizeof(ml_peer_update_t));
-            if (!update) continue;
+            if (!update) { intact = false; continue; }
             update->action = ML_PEER_UPDATE_ENDPOINT;
 
             /* NodeID is the primary peer key in PeersChangedPatch. */
@@ -2126,15 +2133,17 @@ check_removed:
 
             if (xQueueSend(ml->peer_update_queue, &update, pdMS_TO_TICKS(100)) != pdTRUE) {
                 free(update);
+                intact = false;
             }
         }
     }
 
     /* A full netmap (the first one of a session always carries the node
      * itself; an empty tailnet omits "Peers"): once wg_mgr reaches this
-     * marker, every peer and route above is in the table. A marker that does
-     * not fit is skipped, and the next full netmap counts instead. */
-    if (authoritative || cJSON_GetObjectItem(root, "Node")) {
+     * marker, every peer and route above is in the table. A map that lost
+     * an entry, or whose marker does not fit, sends none, and the next full
+     * netmap counts instead. */
+    if (intact && (authoritative || cJSON_GetObjectItem(root, "Node"))) {
         ml_peer_update_t *done = ml_psram_calloc(1, sizeof(ml_peer_update_t));
         if (done) {
             done->action = ML_PEER_NETMAP_DONE;

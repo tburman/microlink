@@ -1025,6 +1025,7 @@ static void process_peer_updates(microlink_t *ml) {
             remove_peer(ml, update);
             break;
         case ML_PEER_NETMAP_DONE:
+            __sync_synchronize();   /* the table before the count */
             ml->netmaps_applied++;
             break;
         case ML_PEER_UPDATE_ENDPOINT:
