@@ -2129,6 +2129,18 @@ check_removed:
             }
         }
     }
+
+    /* A full netmap (the first one of a session always carries the node
+     * itself; an empty tailnet omits "Peers"): once wg_mgr reaches this
+     * marker, every peer and route above is in the table. A marker that does
+     * not fit is skipped, and the next full netmap counts instead. */
+    if (authoritative || cJSON_GetObjectItem(root, "Node")) {
+        ml_peer_update_t *done = ml_psram_calloc(1, sizeof(ml_peer_update_t));
+        if (done) {
+            done->action = ML_PEER_NETMAP_DONE;
+            if (xQueueSend(ml->peer_update_queue, &done, pdMS_TO_TICKS(1000)) != pdTRUE) free(done);
+        }
+    }
 }
 
 /* Add Endpoints + EndpointTypes arrays to a MapRequest JSON object.

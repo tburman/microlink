@@ -733,6 +733,10 @@ int microlink_get_peer_count(const microlink_t *ml) {
     return ml ? ml->peer_count : 0;
 }
 
+uint32_t microlink_netmaps_applied(const microlink_t *ml) {
+    return ml ? ml->netmaps_applied : 0;
+}
+
 uint64_t microlink_get_last_derp_heartbeat_ms(const microlink_t *ml) {
     return ml ? ml->derp_last_heartbeat_ms : 0;
 }

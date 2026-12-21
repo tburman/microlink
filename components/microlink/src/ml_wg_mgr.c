@@ -1024,6 +1024,9 @@ static void process_peer_updates(microlink_t *ml) {
         case ML_PEER_REMOVE:
             remove_peer(ml, update);
             break;
+        case ML_PEER_NETMAP_DONE:
+            ml->netmaps_applied++;
+            break;
         case ML_PEER_UPDATE_ENDPOINT:
             /* Delta from PeersChangedPatch. Look up by NodeID first (the
              * canonical key in PeerChange), fall back to nodekey when the

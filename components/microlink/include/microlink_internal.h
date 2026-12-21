@@ -276,6 +276,7 @@ typedef struct {
         ML_PEER_ADD,
         ML_PEER_REMOVE,
         ML_PEER_UPDATE_ENDPOINT,
+        ML_PEER_NETMAP_DONE,    /* end of a full netmap: the peers above are in the table */
     } action;
     uint32_t vpn_ip;
     uint8_t public_key[32];
@@ -569,6 +570,7 @@ struct microlink_s {
     /* Peers (owned exclusively by wg_mgr task) */
     ml_peer_t peers[ML_MAX_PEERS];
     int peer_count;
+    volatile uint32_t netmaps_applied;  /* full netmaps wg_mgr has applied (written by wg_mgr) */
 
     /* STUN results (written by coord, read by coord only) */
     uint32_t stun_public_ip;
